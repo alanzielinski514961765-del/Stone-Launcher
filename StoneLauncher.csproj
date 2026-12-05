@@ -7,6 +7,11 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>StoneLauncher</AssemblyName>
     <ApplicationIcon Condition="Exists('stone.ico')">stone.ico</ApplicationIcon>
+
+    <Authors>Alanabrelek</Authors>
+    <Company>Alanabrelek</Company>
+    <Product>Stone Launcher</Product>
+    <Copyright>Copyright © 2026 Alanabrelek</Copyright>
   </PropertyGroup>
 
   <ItemGroup>
