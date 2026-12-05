@@ -62,7 +62,7 @@ jobs:
         run: dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./publish
 
       - name: Sign StoneLauncher.exe if secret provided
-        if: env.PFX_BASE64 != '' && env.PFX_PASSWORD != ''
+        if: env.PFX_BASE64 != ''
         env:
           PFX_BASE64: ${{ secrets.PFX_BASE64 }}
           PFX_PASSWORD: ${{ secrets.PFX_PASSWORD }}
@@ -80,7 +80,8 @@ jobs:
             throw "Nie znaleziono signtool.exe na runnerze."
           }
 
-          & $signTool.FullName sign /f $pfxPath /p $env:PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 ".\publish\StoneLauncher.exe"
+          $passArg = if ($env:PFX_PASSWORD) { $env:PFX_PASSWORD } else { "" }
+          & $signTool.FullName sign /f $pfxPath /p $passArg /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 ".\publish\StoneLauncher.exe"
           Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
 
       - name: Upload artifact
@@ -88,5 +89,3 @@ jobs:
         with:
           name: StoneLauncher-win-x64
           path: ./publish/StoneLauncher.exe
-          
-.
