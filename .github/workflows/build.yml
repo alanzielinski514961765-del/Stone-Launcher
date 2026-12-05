@@ -89,3 +89,4 @@ jobs:
           name: StoneLauncher-win-x64
           path: ./publish/StoneLauncher.exe
           
+.
