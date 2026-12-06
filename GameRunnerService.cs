@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -32,15 +35,79 @@ public sealed class GameRunnerService
         int safeMaxRam = Math.Clamp(request.RamMb, 1024, 12288);
         int minRam = Math.Min(safeMaxRam, 1024);
 
+        string? versionJsonPath = ResolveVersionJsonPath(
+            request.GameDirectory,
+            request.VersionId,
+            request.LoaderType);
+
+        var cpEntries = new List<string>();
+        string mainClass = "net.minecraft.client.main.Main";
+
+        if (versionJsonPath is not null)
+        {
+            var collectedClasspath = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string? resolvedMainClass = CollectFromVersionJson(
+                request.GameDirectory,
+                versionJsonPath,
+                collectedClasspath,
+                visited: new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+            if (!string.IsNullOrWhiteSpace(resolvedMainClass))
+                mainClass = resolvedMainClass;
+
+            cpEntries.AddRange(collectedClasspath);
+        }
+
+        string librariesDir = Path.Combine(request.GameDirectory, "libraries");
+        if (cpEntries.Count == 0 && Directory.Exists(librariesDir))
+        {
+            foreach (string jar in Directory.EnumerateFiles(librariesDir, "*.jar", SearchOption.AllDirectories))
+            {
+                cpEntries.Add(jar);
+            }
+        }
+
+        string clientJarCandidate = Path.Combine(
+            request.GameDirectory,
+            "versions",
+            request.VersionId,
+            $"{request.VersionId}.jar");
+        if (File.Exists(clientJarCandidate) && !cpEntries.Contains(clientJarCandidate, StringComparer.OrdinalIgnoreCase))
+        {
+            cpEntries.Add(clientJarCandidate);
+        }
+
+        string classpathValue = string.Join(";", cpEntries);
+
         var argsBuilder = new StringBuilder();
         argsBuilder.Append($"-Xms{minRam}M -Xmx{safeMaxRam}M ");
+        argsBuilder.Append($"-Djava.library.path=\"{Path.Combine(request.GameDirectory, "natives")}\" ");
+
+        if (!string.IsNullOrWhiteSpace(classpathValue))
+        {
+            argsBuilder.Append($"-cp \"{classpathValue}\" ");
+        }
+
+        argsBuilder.Append($"{mainClass} ");
+        argsBuilder.Append($"--username \"{request.Username}\" ");
+        argsBuilder.Append($"--version \"{request.VersionId}\" ");
+        argsBuilder.Append($"--gameDir \"{request.GameDirectory}\" ");
+        argsBuilder.Append($"--assetsDir \"{Path.Combine(request.GameDirectory, "assets")}\" ");
+        argsBuilder.Append("--assetIndex 17 ");
+        argsBuilder.Append("--accessToken 0 ");
+        argsBuilder.Append("--userType legacy ");
 
         foreach (string arg in request.GameAndJvmArguments)
         {
-            if (!string.IsNullOrWhiteSpace(arg))
-            {
-                argsBuilder.Append(arg.Contains(' ') ? $"\"{arg}\" " : $"{arg} ");
-            }
+            if (string.IsNullOrWhiteSpace(arg)) continue;
+            if (arg.StartsWith("--username", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("--gameDir", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (arg.Equals(request.Username, StringComparison.Ordinal) ||
+                arg.Equals(request.GameDirectory, StringComparison.Ordinal))
+                continue;
+
+            argsBuilder.Append(arg.Contains(' ') ? $"\"{arg}\" " : $"{arg} ");
         }
 
         if (!string.IsNullOrWhiteSpace(request.ServerAddress))
@@ -69,7 +136,8 @@ public sealed class GameRunnerService
         await using var logWriter = new StreamWriter(logFileStream, Encoding.UTF8) { AutoFlush = true };
 
         await logWriter.WriteLineAsync(
-            $"=== Stone Launcher | Wersja: {request.VersionId} ({request.LoaderType}) | Nick: {request.Username} | RAM: {safeMaxRam} MB ===");
+            $"=== Stone Launcher | Wersja: {request.VersionId} ({request.LoaderType}) | MainClass: {mainClass} | CP jars: {cpEntries.Count} | Nick: {request.Username} | RAM: {safeMaxRam} MB ===");
+        logOutput.Report($"[Launcher] MainClass: {mainClass} | Bibliotek w classpath: {cpEntries.Count}");
 
         using var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
 
@@ -109,6 +177,137 @@ public sealed class GameRunnerService
 
         await logWriter.WriteLineAsync($"=== Zakończono z kodem wyjścia: {process.ExitCode} ===");
         return process.ExitCode;
+    }
+
+    private static string? ResolveVersionJsonPath(string gameDirectory, string versionId, string loaderType)
+    {
+        string versionsDir = Path.Combine(gameDirectory, "versions");
+        if (!Directory.Exists(versionsDir))
+            return null;
+
+        string directPath = Path.Combine(versionsDir, versionId, $"{versionId}.json");
+        if (File.Exists(directPath))
+            return directPath;
+
+        string loaderLower = (loaderType ?? string.Empty).Trim().ToLowerInvariant();
+        string verLower = versionId.Trim().ToLowerInvariant();
+
+        var candidates = new List<string>();
+        foreach (string dir in Directory.GetDirectories(versionsDir))
+        {
+            string dirName = Path.GetFileName(dir);
+            string jsonCandidate = Path.Combine(dir, $"{dirName}.json");
+            if (!File.Exists(jsonCandidate))
+                continue;
+
+            string nameLower = dirName.ToLowerInvariant();
+            if (nameLower.Contains(verLower, StringComparison.Ordinal))
+            {
+                if (!string.IsNullOrWhiteSpace(loaderLower) &&
+                    loaderLower != "vanilla" &&
+                    nameLower.Contains(loaderLower, StringComparison.Ordinal))
+                {
+                    return jsonCandidate;
+                }
+
+                candidates.Add(jsonCandidate);
+            }
+        }
+
+        return candidates.FirstOrDefault();
+    }
+
+    private static string? CollectFromVersionJson(
+        string gameDirectory,
+        string jsonPath,
+        HashSet<string> classpath,
+        HashSet<string> visited)
+    {
+        if (!visited.Add(jsonPath) || !File.Exists(jsonPath))
+            return null;
+
+        string? currentMainClass = null;
+
+        try
+        {
+            using FileStream fs = File.OpenRead(jsonPath);
+            using JsonDocument doc = JsonDocument.Parse(fs);
+            JsonElement root = doc.RootElement;
+
+            if (root.TryGetProperty("mainClass", out JsonElement mcEl) && mcEl.ValueKind == JsonValueKind.String)
+            {
+                currentMainClass = mcEl.GetString();
+            }
+
+            if (root.TryGetProperty("libraries", out JsonElement libsEl) && libsEl.ValueKind == JsonValueKind.Array)
+            {
+                string librariesRoot = Path.Combine(gameDirectory, "libraries");
+                foreach (JsonElement lib in libsEl.EnumerateArray())
+                {
+                    if (lib.TryGetProperty("downloads", out JsonElement dlEl) &&
+                        dlEl.TryGetProperty("artifact", out JsonElement artEl) &&
+                        artEl.TryGetProperty("path", out JsonElement pathEl) &&
+                        pathEl.ValueKind == JsonValueKind.String)
+                    {
+                        string? relPath = pathEl.GetString();
+                        if (!string.IsNullOrWhiteSpace(relPath))
+                        {
+                            string fullLibPath = Path.Combine(librariesRoot, relPath.Replace('/', Path.DirectorySeparatorChar));
+                            if (File.Exists(fullLibPath))
+                                classpath.Add(fullLibPath);
+                        }
+                    }
+                    else if (lib.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String)
+                    {
+                        string? coords = nameEl.GetString();
+                        string? mavenJar = TryResolveMavenCoordinateToPath(librariesRoot, coords);
+                        if (!string.IsNullOrWhiteSpace(mavenJar) && File.Exists(mavenJar))
+                            classpath.Add(mavenJar);
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("inheritsFrom", out JsonElement parentEl) && parentEl.ValueKind == JsonValueKind.String)
+            {
+                string? parentId = parentEl.GetString();
+                if (!string.IsNullOrWhiteSpace(parentId))
+                {
+                    string parentJson = Path.Combine(gameDirectory, "versions", parentId, $"{parentId}.json");
+                    string? parentMainClass = CollectFromVersionJson(gameDirectory, parentJson, classpath, visited);
+                    currentMainClass ??= parentMainClass;
+                }
+            }
+        }
+        catch
+        {
+            // Ignorujemy uszkodzone wpisy JSON podczas składania classpath
+        }
+
+        string versionFolder = Path.GetDirectoryName(jsonPath) ?? string.Empty;
+        string folderName = Path.GetFileName(versionFolder);
+        string versionJar = Path.Combine(versionFolder, $"{folderName}.jar");
+        if (File.Exists(versionJar))
+            classpath.Add(versionJar);
+
+        return currentMainClass;
+    }
+
+    private static string? TryResolveMavenCoordinateToPath(string librariesRoot, string? coordinate)
+    {
+        if (string.IsNullOrWhiteSpace(coordinate))
+            return null;
+
+        string[] parts = coordinate.Split(':');
+        if (parts.Length < 3)
+            return null;
+
+        string groupPath = parts[0].Replace('.', Path.DirectorySeparatorChar);
+        string artifact = parts[1];
+        string version = parts[2];
+        string classifier = parts.Length >= 4 ? $"-{parts[3]}" : string.Empty;
+        string fileName = $"{artifact}-{version}{classifier}.jar";
+
+        return Path.Combine(librariesRoot, groupPath, artifact, version, fileName);
     }
 
     public async Task RunThrottledDownloadAsync(
