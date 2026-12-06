@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -39,14 +40,26 @@ public sealed class LauncherConfig
         var versions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "26.3",
+            "26.2",
+            "26.1",
             "1.21.4",
             "1.21.3",
+            "1.21.2",
+            "1.21.1",
+            "1.21",
+            "1.20.6",
             "1.20.4",
+            "1.20.2",
             "1.20.1",
+            "1.19.4",
             "1.19.2",
             "1.18.2",
+            "1.17.1",
             "1.16.5",
-            "1.12.2"
+            "1.15.2",
+            "1.14.4",
+            "1.12.2",
+            "1.8.9"
         };
 
         string versionsDir = Path.Combine(gameDirectory, "versions");
@@ -230,4 +243,279 @@ public sealed record ModrinthModItem(
 )
 {
     public string MetaSummary => $"Autor: {Author} • Pobrań: {Downloads:N0}";
+}
+
+public sealed class MojangVanillaService
+{
+    private const string VersionManifestUrl =
+        "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+
+    private const string ResourcesBaseUrl =
+        "https://resources.download.minecraft.net";
+
+    private readonly HttpClient _httpClient;
+
+    public MojangVanillaService(HttpClient httpClient)
+    {
+        _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+    }
+
+    public async Task<List<string>> FetchReleaseVersionsAsync(CancellationToken cancellationToken = default)
+    {
+        string manifestJson = await _httpClient.GetStringAsync(VersionManifestUrl, cancellationToken);
+        using JsonDocument doc = JsonDocument.Parse(manifestJson);
+
+        var list = new List<string>();
+        if (!doc.RootElement.TryGetProperty("versions", out JsonElement versionsEl) ||
+            versionsEl.ValueKind != JsonValueKind.Array)
+        {
+            return list;
+        }
+
+        foreach (JsonElement ver in versionsEl.EnumerateArray())
+        {
+            string? id = ver.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString() : null;
+            string? type = ver.TryGetProperty("type", out JsonElement typeEl) ? typeEl.GetString() : null;
+
+            if (!string.IsNullOrWhiteSpace(id) &&
+                string.Equals(type, "release", StringComparison.OrdinalIgnoreCase))
+            {
+                list.Add(id);
+            }
+        }
+
+        return list;
+    }
+
+    public async Task EnsureVanillaInstalledAsync(
+        string minecraftRootDir,
+        string versionId,
+        IProgress<string> progress,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(progress);
+
+        string versionDir = Path.Combine(minecraftRootDir, "versions", versionId);
+        string versionJsonPath = Path.Combine(versionDir, $"{versionId}.json");
+        string versionJarPath = Path.Combine(versionDir, $"{versionId}.jar");
+
+        Directory.CreateDirectory(versionDir);
+
+        if (!File.Exists(versionJsonPath))
+        {
+            progress.Report($"[Vanilla] Pobieranie manifestu wersji {versionId} z Mojanga...");
+            string manifestJson = await _httpClient.GetStringAsync(VersionManifestUrl, cancellationToken);
+            using JsonDocument manifestDoc = JsonDocument.Parse(manifestJson);
+
+            string? versionUrl = null;
+            if (manifestDoc.RootElement.TryGetProperty("versions", out JsonElement versionsEl) &&
+                versionsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement v in versionsEl.EnumerateArray())
+                {
+                    string? id = v.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString() : null;
+                    if (string.Equals(id, versionId, StringComparison.OrdinalIgnoreCase) &&
+                        v.TryGetProperty("url", out JsonElement urlEl))
+                    {
+                        versionUrl = urlEl.GetString();
+                        break;
+                    }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(versionUrl))
+                throw new InvalidOperationException($"Nie znaleziono wersji Vanilla {versionId} w manifeście Mojanga.");
+
+            string detailsJson = await _httpClient.GetStringAsync(versionUrl, cancellationToken);
+            await File.WriteAllTextAsync(versionJsonPath, detailsJson, cancellationToken);
+        }
+
+        string versionContent = await File.ReadAllTextAsync(versionJsonPath, cancellationToken);
+        using JsonDocument versionDoc = JsonDocument.Parse(versionContent);
+        JsonElement root = versionDoc.RootElement;
+
+        if (!File.Exists(versionJarPath) &&
+            root.TryGetProperty("downloads", out JsonElement dlEl) &&
+            dlEl.TryGetProperty("client", out JsonElement clientEl) &&
+            clientEl.TryGetProperty("url", out JsonElement clientUrlEl))
+        {
+            string? clientUrl = clientUrlEl.GetString();
+            if (!string.IsNullOrWhiteSpace(clientUrl))
+            {
+                progress.Report($"[Vanilla] Pobieranie {versionId}.jar...");
+                await DownloadFileAsync(clientUrl, versionJarPath, cancellationToken);
+            }
+        }
+
+        string librariesRoot = Path.Combine(minecraftRootDir, "libraries");
+        if (root.TryGetProperty("libraries", out JsonElement libsEl) && libsEl.ValueKind == JsonValueKind.Array)
+        {
+            int totalLibs = libsEl.GetArrayLength();
+            int currentIdx = 0;
+
+            foreach (JsonElement lib in libsEl.EnumerateArray())
+            {
+                currentIdx++;
+                if (!IsLibraryAllowedOnWindows(lib))
+                    continue;
+
+                if (lib.TryGetProperty("downloads", out JsonElement libDl) &&
+                    libDl.TryGetProperty("artifact", out JsonElement artEl) &&
+                    artEl.TryGetProperty("path", out JsonElement pathEl) &&
+                    artEl.TryGetProperty("url", out JsonElement urlEl))
+                {
+                    string? relPath = pathEl.GetString();
+                    string? libUrl = urlEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(relPath) && !string.IsNullOrWhiteSpace(libUrl))
+                    {
+                        string dest = Path.Combine(librariesRoot, relPath.Replace('/', Path.DirectorySeparatorChar));
+                        if (!File.Exists(dest))
+                        {
+                            progress.Report($"[Vanilla] Biblioteki ({currentIdx}/{totalLibs}): {Path.GetFileName(dest)}");
+                            await DownloadFileAsync(libUrl, dest, cancellationToken);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (root.TryGetProperty("assetIndex", out JsonElement assetIdxEl) &&
+            assetIdxEl.TryGetProperty("id", out JsonElement assetIdEl) &&
+            assetIdxEl.TryGetProperty("url", out JsonElement assetUrlEl))
+        {
+            string? assetId = assetIdEl.GetString();
+            string? assetUrl = assetUrlEl.GetString();
+
+            if (!string.IsNullOrWhiteSpace(assetId) && !string.IsNullOrWhiteSpace(assetUrl))
+            {
+                string indexesDir = Path.Combine(minecraftRootDir, "assets", "indexes");
+                Directory.CreateDirectory(indexesDir);
+                string indexPath = Path.Combine(indexesDir, $"{assetId}.json");
+
+                if (!File.Exists(indexPath))
+                {
+                    progress.Report($"[Vanilla] Pobieranie indeksu zasobów {assetId}...");
+                    await DownloadFileAsync(assetUrl, indexPath, cancellationToken);
+                }
+
+                await DownloadAssetObjectsAsync(minecraftRootDir, indexPath, progress, cancellationToken);
+            }
+        }
+
+        progress.Report($"[Vanilla] Wersja {versionId} gotowa do startu.");
+    }
+
+    private async Task DownloadAssetObjectsAsync(
+        string minecraftRootDir,
+        string indexPath,
+        IProgress<string> progress,
+        CancellationToken cancellationToken)
+    {
+        string indexContent = await File.ReadAllTextAsync(indexPath, cancellationToken);
+        using JsonDocument doc = JsonDocument.Parse(indexContent);
+
+        if (!doc.RootElement.TryGetProperty("objects", out JsonElement objectsEl) ||
+            objectsEl.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var missingHashes = new List<string>();
+        foreach (JsonProperty prop in objectsEl.EnumerateObject())
+        {
+            if (prop.Value.TryGetProperty("hash", out JsonElement hashEl))
+            {
+                string? hash = hashEl.GetString();
+                if (!string.IsNullOrWhiteSpace(hash) && hash.Length >= 2)
+                {
+                    string prefix = hash[..2];
+                    string objPath = Path.Combine(minecraftRootDir, "assets", "objects", prefix, hash);
+                    if (!File.Exists(objPath))
+                    {
+                        missingHashes.Add(hash);
+                    }
+                }
+            }
+        }
+
+        if (missingHashes.Count == 0)
+            return;
+
+        progress.Report($"[Vanilla] Pobieranie brakujących plików zasobów ({missingHashes.Count})...");
+
+        using var gate = new SemaphoreSlim(6, 6);
+        int done = 0;
+
+        var tasks = missingHashes.Select(async hash =>
+        {
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                string prefix = hash[..2];
+                string dir = Path.Combine(minecraftRootDir, "assets", "objects", prefix);
+                Directory.CreateDirectory(dir);
+                string dest = Path.Combine(dir, hash);
+                if (!File.Exists(dest))
+                {
+                    string url = $"{ResourcesBaseUrl}/{prefix}/{hash}";
+                    await DownloadFileAsync(url, dest, cancellationToken);
+                }
+
+                int current = Interlocked.Increment(ref done);
+                if (current % 50 == 0 || current == missingHashes.Count)
+                {
+                    progress.Report($"[Vanilla] Zasoby: {current}/{missingHashes.Count}");
+                }
+            }
+            finally
+            {
+                gate.Release();
+            }
+        });
+
+        await Task.WhenAll(tasks);
+    }
+
+    private async Task DownloadFileAsync(string url, string destPath, CancellationToken cancellationToken)
+    {
+        string? folder = Path.GetDirectoryName(destPath);
+        if (!string.IsNullOrWhiteSpace(folder))
+            Directory.CreateDirectory(folder);
+
+        using HttpResponseMessage resp = await _httpClient.GetAsync(
+            url,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken);
+        resp.EnsureSuccessStatusCode();
+
+        await using FileStream fs = File.Create(destPath);
+        await resp.Content.CopyToAsync(fs, cancellationToken);
+    }
+
+    private static bool IsLibraryAllowedOnWindows(JsonElement lib)
+    {
+        if (!lib.TryGetProperty("rules", out JsonElement rulesEl) || rulesEl.ValueKind != JsonValueKind.Array)
+            return true;
+
+        bool allowed = false;
+        foreach (JsonElement rule in rulesEl.EnumerateArray())
+        {
+            string? action = rule.TryGetProperty("action", out JsonElement actEl) ? actEl.GetString() : null;
+            bool matchesOs = true;
+
+            if (rule.TryGetProperty("os", out JsonElement osEl) &&
+                osEl.TryGetProperty("name", out JsonElement osNameEl))
+            {
+                string? osName = osNameEl.GetString();
+                matchesOs = string.Equals(osName, "windows", StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (matchesOs)
+            {
+                allowed = string.Equals(action, "allow", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return allowed;
+    }
 }
