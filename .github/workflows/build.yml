@@ -64,7 +64,7 @@ jobs:
 
       - name: Build and publish StoneLauncher.exe
         run: dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./publish
-
+        
       - name: Sign StoneLauncher.exe if secret provided
         if: ${{ secrets.PFX_BASE64 != '' }}
         env:
