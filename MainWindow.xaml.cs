@@ -110,7 +110,8 @@ public partial class MainWindow : Window
 
         string javaPath = JavaPathTextBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(javaPath) ||
-            string.Equals(javaPath, "javaw.exe", StringComparison.OrdinalIgnoreCase))
+            string.Equals(javaPath, "javaw.exe", StringComparison.OrdinalIgnoreCase) ||
+            javaPath.Contains("Program Files (x86)", StringComparison.OrdinalIgnoreCase))
         {
             javaPath = LauncherConfig.FindBestJavaExecutable(_gameDirectory, selectedVersion);
             JavaPathTextBox.Text = javaPath;
@@ -147,6 +148,8 @@ public partial class MainWindow : Window
                 gameVersion: current.GameVersion,
                 statusProgress: progress,
                 cancellationToken: _cts.Token);
+
+            Dispatcher.Invoke(() => PopulateVersionsList(current.GameVersion));
 
             string[] customArgs = ["--username", current.Username, "--gameDir", _gameDirectory];
 
