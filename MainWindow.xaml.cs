@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private readonly GameRunnerService _gameRunnerService;
     private readonly ModrinthService _modrinthService;
     private readonly MojangVanillaService _mojangVanillaService;
+    private readonly JavaRuntimeManager _javaRuntimeManager;
     private CancellationTokenSource? _cts;
 
     public MainWindow()
@@ -38,6 +39,7 @@ public partial class MainWindow : Window
         _gameRunnerService = new GameRunnerService();
         _modrinthService = new ModrinthService(SharedHttpClient);
         _mojangVanillaService = new MojangVanillaService(SharedHttpClient);
+        _javaRuntimeManager = new JavaRuntimeManager(SharedHttpClient);
 
         PopulateVersionsList(_config.GameVersion);
         ApplyConfigToUi();
@@ -47,7 +49,7 @@ public partial class MainWindow : Window
 
     private static HttpClient CreateHttpClient()
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
+        var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("StoneLauncher/1.0 (contact@stonelauncher.local)");
         return client;
     }
@@ -149,15 +151,6 @@ public partial class MainWindow : Window
         string? server = string.IsNullOrWhiteSpace(ServerTextBox.Text) ? null : ServerTextBox.Text.Trim();
         UpdateServerLabel(server);
 
-        string javaPath = JavaPathTextBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(javaPath) ||
-            string.Equals(javaPath, "javaw.exe", StringComparison.OrdinalIgnoreCase) ||
-            javaPath.Contains("Program Files (x86)", StringComparison.OrdinalIgnoreCase))
-        {
-            javaPath = LauncherConfig.FindBestJavaExecutable(_gameDirectory, selectedVersion);
-            JavaPathTextBox.Text = javaPath;
-        }
-
         return new LauncherConfig
         {
             Username = string.IsNullOrWhiteSpace(UsernameTextBox.Text) ? "ALANABRELEK" : UsernameTextBox.Text.Trim(),
@@ -165,23 +158,33 @@ public partial class MainWindow : Window
             Loader = selectedLoader,
             ServerAddress = server,
             RamMb = (int)Math.Round(RamSlider.Value),
-            JavaExePath = javaPath
+            JavaExePath = JavaPathTextBox.Text.Trim()
         };
     }
 
     private async void LaunchButton_Click(object sender, RoutedEventArgs e)
     {
         LauncherConfig current = ReadConfigFromUi();
-        current.Save(_gameDirectory);
 
         _cts?.Dispose();
         _cts = new CancellationTokenSource();
 
-        SetBusyState(true, $"Przygotowywanie {current.GameVersion} ({current.Loader})...");
+        SetBusyState(true, $"Przygotowywanie Javy i plików dla {current.GameVersion} ({current.Loader})...");
         var progress = new Progress<string>(AppendConsoleLine);
 
         try
         {
+            string resolvedJavaExe = await _javaRuntimeManager.EnsureJavaForGameVersionAsync(
+                gameDirectory: _gameDirectory,
+                gameVersion: current.GameVersion,
+                configuredJavaPath: current.JavaExePath,
+                progress: progress,
+                cancellationToken: _cts.Token);
+
+            current.JavaExePath = resolvedJavaExe;
+            JavaPathTextBox.Text = resolvedJavaExe;
+            current.Save(_gameDirectory);
+
             ModLoaderKind loaderKind = ModLoaderManager.ParseLoader(current.Loader);
 
             if (loaderKind == ModLoaderKind.Vanilla)
@@ -196,7 +199,7 @@ public partial class MainWindow : Window
             {
                 await _modLoaderManager.EnsureInstalledAsync(
                     minecraftRootDir: _gameDirectory,
-                    javaExePath: current.JavaExePath,
+                    javaExePath: resolvedJavaExe,
                     loaderName: current.Loader,
                     gameVersion: current.GameVersion,
                     statusProgress: progress,
@@ -209,7 +212,7 @@ public partial class MainWindow : Window
 
             var launchRequest = new LaunchRequest(
                 GameDirectory: _gameDirectory,
-                JavaExePath: current.JavaExePath,
+                JavaExePath: resolvedJavaExe,
                 VersionId: current.GameVersion,
                 LoaderType: current.Loader,
                 Username: current.Username,
