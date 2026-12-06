@@ -341,4 +341,4 @@
                             </Grid.RowDefinitions>
                             <DockPanel Grid.Row="0" LastChildFill="False">
                                 <TextBlock Text="LOGI URUCHOMIENIA I INSTALATORA" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource AccentGold}" VerticalAlignment="Center" DockPanel.Dock="Left"/>
-                                <Button Content="Wyczyść logi
+                                <Button Content="Wyczyść logi " Style="{StaticResource ActionBtn}" Click="ClearLogs_Click" DockPanel.Dock="Right" Padding="10,4"/>
