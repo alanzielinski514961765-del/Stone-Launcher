@@ -243,14 +243,12 @@
             </Setter>
         </Style>
     </Window.Resources>
-
     <Grid Background="{StaticResource MainBgBrush}">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="210"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <!-- Lewy panel nawigacji -->
         <Border Grid.Column="0" Background="{StaticResource SidebarBg}" BorderBrush="{StaticResource BorderLine}" BorderThickness="0,0,1,0">
             <Grid>
                 <Grid.RowDefinitions>
@@ -272,7 +270,6 @@
             </Grid>
         </Border>
 
-        <!-- Prawy obszar treści + pasek statusu -->
         <Grid Grid.Column="1" Margin="24,20,24,16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -282,12 +279,10 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Górny tytuł sekcji -->
             <StackPanel Grid.Row="0">
                 <TextBlock Text="Stone Launcher" FontSize="26" FontWeight="Bold" Foreground="{StaticResource TextMain}"/>
             </StackPanel>
 
-            <!-- Widok 1: Główna -->
             <ScrollViewer x:Name="HomeView" Grid.Row="2" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
                     <Border Style="{StaticResource CardBox}" Margin="0,0,0,14">
@@ -341,4 +336,129 @@
                             </Grid.RowDefinitions>
                             <DockPanel Grid.Row="0" LastChildFill="False">
                                 <TextBlock Text="LOGI URUCHOMIENIA I INSTALATORA" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource AccentGold}" VerticalAlignment="Center" DockPanel.Dock="Left"/>
-                                <Button Content="Wyczyść logi " Style="{StaticResource ActionBtn}" Click="ClearLogs_Click" DockPanel.Dock="Right" Padding="10,4"/>
+                                <Button Content="Wyczyść logi" Style="{StaticResource ActionBtn}" Click="ClearLogs_Click" DockPanel.Dock="Right" Padding="10,4"/>
+                            </DockPanel>
+                            <Border Grid.Row="2" Background="#090F20" BorderBrush="{StaticResource BorderLine}" BorderThickness="1" CornerRadius="6" Padding="10">
+                                <TextBox x:Name="ConsoleTextBox"
+                                         IsReadOnly="True"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         Foreground="#E2E8F0"
+                                         FontFamily="Consolas"
+                                         FontSize="12"/>
+                            </Border>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+            <Border x:Name="ServersView" Grid.Row="2" Style="{StaticResource CardBox}" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock Text="SZYBKIE ŁĄCZENIE Z SERWEREM" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentGold}" Margin="0,0,0,12"/>
+                    <TextBlock Text="Adres serwera (np. play.example.pl:25565 — puste = menu główne)" Foreground="{StaticResource TextMuted}" FontSize="12.5" Margin="0,0,0,6"/>
+                    <TextBox x:Name="ServerTextBox" Style="{StaticResource DarkInput}" Margin="0,0,0,12"/>
+                    <TextBlock Text="Wpisany adres zostanie przekazany przy starcie gry." Foreground="{StaticResource AccentGreen}" FontSize="12"/>
+                </StackPanel>
+            </Border>
+
+            <Border x:Name="ModrinthView" Grid.Row="2" Style="{StaticResource CardBox}" Visibility="Collapsed">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="12"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="ModrinthSearchBox" Style="{StaticResource DarkInput}" Text="jei" KeyDown="ModrinthSearchBox_KeyDown"/>
+                        <Button x:Name="SearchModrinthButton" Grid.Column="2" Content="Szukaj" Style="{StaticResource ActionBtn}" Click="SearchModrinth_Click"/>
+                    </Grid>
+
+                    <ListBox x:Name="ModrinthResultsListBox"
+                             Grid.Row="2"
+                             Background="#090F20"
+                             BorderBrush="{StaticResource BorderLine}"
+                             BorderThickness="1"
+                             Foreground="{StaticResource TextMain}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Background" Value="#121E3A"/>
+                                <Setter Property="Foreground" Value="{StaticResource TextMain}"/>
+                                <Setter Property="BorderBrush" Value="#233766"/>
+                                <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                <Setter Property="Padding" Value="12,10"/>
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}" FontWeight="Bold" FontSize="13.5" Foreground="{StaticResource TextMain}"/>
+                                        <TextBlock Text="{Binding Description}" Foreground="{StaticResource TextMuted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                        <TextBlock Text="{Binding MetaSummary}" Foreground="{StaticResource AccentGold}" FontSize="11" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Content="Pobierz" Style="{StaticResource ActionBtn}" VerticalAlignment="Center" Tag="{Binding}" Click="DownloadModrinthMod_Click"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+
+            <Border x:Name="SettingsView" Grid.Row="2" Style="{StaticResource CardBox}" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock Text="USTAWIENIA LAUNCHERA I JAVA" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentGold}" Margin="0,0,0,14"/>
+
+                    <Grid Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Pamięć RAM dla gry (MB)" Foreground="{StaticResource TextMuted}" FontSize="12.5"/>
+                        <TextBlock Grid.Column="1" Text="{Binding Value, ElementName=RamSlider, StringFormat={}{0:0} MB}"
+                                   Foreground="{StaticResource AccentGreen}" FontWeight="Bold" FontSize="12.5"/>
+                    </Grid>
+                    <Slider x:Name="RamSlider" Minimum="1024" Maximum="12288" Value="3072" TickFrequency="512" IsSnapToTickEnabled="True" Margin="0,0,0,20"/>
+
+                    <TextBlock Text="Ścieżka do javaw.exe / java.exe (opcjonalnie — auto-dobór pod wersję Forge)" Foreground="{StaticResource TextMuted}" FontSize="12.5" Margin="0,0,0,6"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="JavaPathTextBox" Style="{StaticResource DarkInput}"/>
+                        <Button Grid.Column="2" Content="Wybierz" Style="{StaticResource ActionBtn}" Click="BrowseJava_Click"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Grid Grid.Row="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="10"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="StatusTextBlock" Text="Gotowy." Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <Button x:Name="CancelButton" Grid.Column="2" Content="Anuluj" Style="{StaticResource ActionBtn}" IsEnabled="False" Click="CancelButton_Click"/>
+                <Button x:Name="LaunchButton" Grid.Column="4" Content="URUCHOM" Style="{StaticResource LaunchBtn}" Click="LaunchButton_Click"/>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>
