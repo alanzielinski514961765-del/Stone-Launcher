@@ -8,6 +8,10 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout repository
@@ -81,11 +85,17 @@ jobs:
           }
 
           $passArg = if ($env:PFX_PASSWORD) { $env:PFX_PASSWORD } else { "" }
-          & $signTool.FullName sign /f $pfxPath /p $passArg /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 ".\publish\StoneLauncher.exe"
+          & $signTool.FullName sign /f $pfxPath /p $passArg /fd SHA256 /tr http://digicert.com /td SHA256 ".\publish\StoneLauncher.exe"
           Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
+
+      - name: Generate build provenance attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: './publish/StoneLauncher.exe'
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: StoneLauncher-win-x64
           path: ./publish/StoneLauncher.exe
+          
