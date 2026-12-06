@@ -194,6 +194,8 @@ public sealed class LauncherConfig
         if (!int.TryParse(parts[0], out int major) || !int.TryParse(parts[1], out int minor))
             return 21;
 
+        if (major >= 26)
+            return 25;
         if (major > 1 || (major == 1 && minor >= 21))
             return 21;
         if (minor >= 18)
