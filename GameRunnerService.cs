@@ -42,11 +42,12 @@ public sealed class GameRunnerService
 
         var cpEntries = new List<string>();
         string mainClass = "net.minecraft.client.main.Main";
+        string assetIndex = "17";
 
         if (versionJsonPath is not null)
         {
             var collectedClasspath = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            string? resolvedMainClass = CollectFromVersionJson(
+            (string? resolvedMainClass, string? resolvedAssetIndex) = CollectFromVersionJson(
                 request.GameDirectory,
                 versionJsonPath,
                 collectedClasspath,
@@ -54,6 +55,9 @@ public sealed class GameRunnerService
 
             if (!string.IsNullOrWhiteSpace(resolvedMainClass))
                 mainClass = resolvedMainClass;
+
+            if (!string.IsNullOrWhiteSpace(resolvedAssetIndex))
+                assetIndex = resolvedAssetIndex;
 
             cpEntries.AddRange(collectedClasspath);
         }
@@ -93,7 +97,7 @@ public sealed class GameRunnerService
         argsBuilder.Append($"--version \"{request.VersionId}\" ");
         argsBuilder.Append($"--gameDir \"{request.GameDirectory}\" ");
         argsBuilder.Append($"--assetsDir \"{Path.Combine(request.GameDirectory, "assets")}\" ");
-        argsBuilder.Append("--assetIndex 17 ");
+        argsBuilder.Append($"--assetIndex {assetIndex} ");
         argsBuilder.Append("--accessToken 0 ");
         argsBuilder.Append("--userType legacy ");
 
@@ -136,8 +140,8 @@ public sealed class GameRunnerService
         await using var logWriter = new StreamWriter(logFileStream, Encoding.UTF8) { AutoFlush = true };
 
         await logWriter.WriteLineAsync(
-            $"=== Stone Launcher | Wersja: {request.VersionId} ({request.LoaderType}) | MainClass: {mainClass} | CP jars: {cpEntries.Count} | Nick: {request.Username} | RAM: {safeMaxRam} MB ===");
-        logOutput.Report($"[Launcher] MainClass: {mainClass} | Bibliotek w classpath: {cpEntries.Count}");
+            $"=== Stone Launcher | Wersja: {request.VersionId} ({request.LoaderType}) | MainClass: {mainClass} | AssetIndex: {assetIndex} | CP jars: {cpEntries.Count} | Nick: {request.Username} | RAM: {safeMaxRam} MB ===");
+        logOutput.Report($"[Launcher] MainClass: {mainClass} | AssetIndex: {assetIndex} | Bibliotek w classpath: {cpEntries.Count}");
 
         using var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
 
@@ -217,16 +221,17 @@ public sealed class GameRunnerService
         return candidates.FirstOrDefault();
     }
 
-    private static string? CollectFromVersionJson(
+    private static (string? MainClass, string? AssetIndex) CollectFromVersionJson(
         string gameDirectory,
         string jsonPath,
         HashSet<string> classpath,
         HashSet<string> visited)
     {
         if (!visited.Add(jsonPath) || !File.Exists(jsonPath))
-            return null;
+            return (null, null);
 
         string? currentMainClass = null;
+        string? currentAssetIndex = null;
 
         try
         {
@@ -237,6 +242,13 @@ public sealed class GameRunnerService
             if (root.TryGetProperty("mainClass", out JsonElement mcEl) && mcEl.ValueKind == JsonValueKind.String)
             {
                 currentMainClass = mcEl.GetString();
+            }
+
+            if (root.TryGetProperty("assetIndex", out JsonElement aiEl) &&
+                aiEl.TryGetProperty("id", out JsonElement aiIdEl) &&
+                aiIdEl.ValueKind == JsonValueKind.String)
+            {
+                currentAssetIndex = aiIdEl.GetString();
             }
 
             if (root.TryGetProperty("libraries", out JsonElement libsEl) && libsEl.ValueKind == JsonValueKind.Array)
@@ -273,8 +285,13 @@ public sealed class GameRunnerService
                 if (!string.IsNullOrWhiteSpace(parentId))
                 {
                     string parentJson = Path.Combine(gameDirectory, "versions", parentId, $"{parentId}.json");
-                    string? parentMainClass = CollectFromVersionJson(gameDirectory, parentJson, classpath, visited);
+                    (string? parentMainClass, string? parentAssetIndex) = CollectFromVersionJson(
+                        gameDirectory,
+                        parentJson,
+                        classpath,
+                        visited);
                     currentMainClass ??= parentMainClass;
+                    currentAssetIndex ??= parentAssetIndex;
                 }
             }
         }
@@ -289,7 +306,7 @@ public sealed class GameRunnerService
         if (File.Exists(versionJar))
             classpath.Add(versionJar);
 
-        return currentMainClass;
+        return (currentMainClass, currentAssetIndex);
     }
 
     private static string? TryResolveMavenCoordinateToPath(string librariesRoot, string? coordinate)
