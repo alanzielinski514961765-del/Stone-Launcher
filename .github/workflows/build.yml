@@ -66,7 +66,7 @@ jobs:
         run: dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./publish
 
       - name: Sign StoneLauncher.exe if secret provided
-        if: env.PFX_BASE64 != ''
+        if: ${{ secrets.PFX_BASE64 != '' }}
         env:
           PFX_BASE64: ${{ secrets.PFX_BASE64 }}
           PFX_PASSWORD: ${{ secrets.PFX_PASSWORD }}
@@ -85,8 +85,52 @@ jobs:
           }
 
           $passArg = if ($env:PFX_PASSWORD) { $env:PFX_PASSWORD } else { "" }
-          & $signTool.FullName sign /f $pfxPath /p $passArg /fd SHA256 /tr http://digicert.com /td SHA256 ".\publish\StoneLauncher.exe"
+          $tsServers = @(
+            "http://timestamp.digicert.com",
+            "http://timestamp.sectigo.com",
+            "http://timestamp.apple.com/ts01"
+          )
+
+          $signed = $false
+          foreach ($ts in $tsServers) {
+            & $signTool.FullName sign /f $pfxPath /p $passArg /fd SHA256 /tr $ts /td SHA256 ".\publish\StoneLauncher.exe"
+            if ($LASTEXITCODE -eq 0) {
+              $signed = $true
+              break
+            }
+          }
+
+          if (-not $signed) {
+            Write-Warning "Serwery timestamp nie odpowiedzialy — podpisuje plik bez znacznika czasu."
+            & $signTool.FullName sign /f $pfxPath /p $passArg /fd SHA256 ".\publish\StoneLauncher.exe"
+            if ($LASTEXITCODE -ne 0) {
+              throw "Nie udalo sie podpisac pliku StoneLauncher.exe."
+            }
+          }
+
           Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
+
+      - name: Verify StoneLauncher.exe
+        shell: pwsh
+        run: |
+          $exePath = ".\publish\StoneLauncher.exe"
+          if (-not (Test-Path $exePath)) {
+            throw "Brak pliku $exePath po publikacji."
+          }
+
+          $item = Get-Item $exePath
+          $sizeMb = [math]::Round($item.Length / 1MB, 2)
+          Write-Host "Zweryfikowano plik: $($item.FullName) ($sizeMb MB)"
+
+          if ($item.Length -lt 5MB) {
+            throw "Plik $exePath jest podejrzanie maly ($sizeMb MB)."
+          }
+
+          $sig = Get-AuthenticodeSignature -FilePath $exePath
+          Write-Host "Status podpisu Authenticode: $($sig.Status)"
+          if ($sig.SignerCertificate) {
+            Write-Host "Podpisano przez: $($sig.SignerCertificate.Subject)"
+          }
 
       - name: Generate build provenance attestation
         uses: actions/attest-build-provenance@v2
