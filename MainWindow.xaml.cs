@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,6 +23,7 @@ public partial class MainWindow : Window
     private readonly ModLoaderManager _modLoaderManager;
     private readonly GameRunnerService _gameRunnerService;
     private readonly ModrinthService _modrinthService;
+    private readonly MojangVanillaService _mojangVanillaService;
     private CancellationTokenSource? _cts;
 
     public MainWindow()
@@ -35,10 +37,12 @@ public partial class MainWindow : Window
         _modLoaderManager = new ModLoaderManager(SharedHttpClient, urlResolver);
         _gameRunnerService = new GameRunnerService();
         _modrinthService = new ModrinthService(SharedHttpClient);
+        _mojangVanillaService = new MojangVanillaService(SharedHttpClient);
 
         PopulateVersionsList(_config.GameVersion);
         ApplyConfigToUi();
         ShowView(HomeView);
+        _ = SyncMojangVersionsInBackgroundAsync();
     }
 
     private static HttpClient CreateHttpClient()
@@ -46,6 +50,43 @@ public partial class MainWindow : Window
         var client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("StoneLauncher/1.0 (contact@stonelauncher.local)");
         return client;
+    }
+
+    private async Task SyncMojangVersionsInBackgroundAsync()
+    {
+        try
+        {
+            List<string> mojangVersions = await _mojangVanillaService.FetchReleaseVersionsAsync();
+            if (mojangVersions.Count == 0)
+                return;
+
+            Dispatcher.Invoke(() =>
+            {
+                string? currentSelected = VersionComboBox.SelectedItem?.ToString() ?? _config.GameVersion;
+                var merged = new HashSet<string>(
+                    LauncherConfig.LoadAvailableVersions(_gameDirectory),
+                    StringComparer.OrdinalIgnoreCase);
+
+                foreach (string v in mojangVersions.Take(40))
+                {
+                    merged.Add(v);
+                }
+
+                List<string> sorted = merged
+                    .OrderByDescending(v => v, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                VersionComboBox.ItemsSource = sorted;
+                if (!string.IsNullOrWhiteSpace(currentSelected) && sorted.Contains(currentSelected))
+                {
+                    VersionComboBox.SelectedItem = currentSelected;
+                }
+            });
+        }
+        catch
+        {
+            // Brak internetu przy starcie nie blokuje launchera
+        }
     }
 
     private void ShowView(UIElement activeView)
@@ -141,13 +182,26 @@ public partial class MainWindow : Window
 
         try
         {
-            await _modLoaderManager.EnsureInstalledAsync(
-                minecraftRootDir: _gameDirectory,
-                javaExePath: current.JavaExePath,
-                loaderName: current.Loader,
-                gameVersion: current.GameVersion,
-                statusProgress: progress,
-                cancellationToken: _cts.Token);
+            ModLoaderKind loaderKind = ModLoaderManager.ParseLoader(current.Loader);
+
+            if (loaderKind == ModLoaderKind.Vanilla)
+            {
+                await _mojangVanillaService.EnsureVanillaInstalledAsync(
+                    minecraftRootDir: _gameDirectory,
+                    versionId: current.GameVersion,
+                    progress: progress,
+                    cancellationToken: _cts.Token);
+            }
+            else
+            {
+                await _modLoaderManager.EnsureInstalledAsync(
+                    minecraftRootDir: _gameDirectory,
+                    javaExePath: current.JavaExePath,
+                    loaderName: current.Loader,
+                    gameVersion: current.GameVersion,
+                    statusProgress: progress,
+                    cancellationToken: _cts.Token);
+            }
 
             Dispatcher.Invoke(() => PopulateVersionsList(current.GameVersion));
 
@@ -252,6 +306,7 @@ public partial class MainWindow : Window
     {
         string? currentSelection = VersionComboBox.SelectedItem?.ToString();
         PopulateVersionsList(currentSelection);
+        _ = SyncMojangVersionsInBackgroundAsync();
         AppendConsoleLine("Odświeżono listę wersji.");
     }
 
