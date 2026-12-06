@@ -38,6 +38,7 @@ public sealed class LauncherConfig
     {
         var versions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
+            "26.3",
             "1.21.4",
             "1.21.3",
             "1.20.4",
@@ -85,7 +86,8 @@ public sealed class LauncherConfig
         {
             string json = File.ReadAllText(path);
             var loaded = JsonSerializer.Deserialize<LauncherConfig>(json) ?? new LauncherConfig();
-            if (string.IsNullOrWhiteSpace(loaded.JavaExePath))
+            if (string.IsNullOrWhiteSpace(loaded.JavaExePath) ||
+                loaded.JavaExePath.Contains("Program Files (x86)", StringComparison.OrdinalIgnoreCase))
             {
                 loaded.JavaExePath = FindBestJavaExecutable(gameDirectory, loaded.GameVersion);
             }
@@ -111,36 +113,32 @@ public sealed class LauncherConfig
     public static string FindBestJavaExecutable(string? gameDirectory = null, string? gameVersion = null)
     {
         int preferredMajor = GuessPreferredJavaMajor(gameVersion);
-        var found = new List<string>();
+        var found64Bit = new List<string>();
 
-        var roots = new List<string>();
+        string programFiles64 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var searchRoots = new List<string>();
+
         if (!string.IsNullOrWhiteSpace(gameDirectory))
         {
             string runtimeDir = Path.Combine(gameDirectory, "runtime");
             if (Directory.Exists(runtimeDir))
-                roots.Add(runtimeDir);
+                searchRoots.Add(runtimeDir);
         }
 
-        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-
-        foreach (string r in new[]
+        foreach (string folder in new[]
                  {
-                     Path.Combine(pf, "Java"),
-                     Path.Combine(pf, "Eclipse Adoptium"),
-                     Path.Combine(pf, "Microsoft"),
-                     Path.Combine(pf, "BellSoft"),
-                     Path.Combine(pf, "Zulu"),
-                     Path.Combine(pf86, "Java"),
-                     Path.Combine(localAppData, "Programs")
+                     Path.Combine(programFiles64, "Java"),
+                     Path.Combine(programFiles64, "Eclipse Adoptium"),
+                     Path.Combine(programFiles64, "Microsoft"),
+                     Path.Combine(programFiles64, "BellSoft"),
+                     Path.Combine(programFiles64, "Zulu")
                  })
         {
-            if (Directory.Exists(r))
-                roots.Add(r);
+            if (Directory.Exists(folder))
+                searchRoots.Add(folder);
         }
 
-        foreach (string root in roots)
+        foreach (string root in searchRoots)
         {
             foreach (string exe in Directory.EnumerateFiles(root, "javaw.exe", new EnumerationOptions
                      {
@@ -149,42 +147,25 @@ public sealed class LauncherConfig
                          IgnoreInaccessible = true
                      }))
             {
-                if (File.Exists(exe))
-                    found.Add(exe);
+                if (File.Exists(exe) && !exe.Contains("Program Files (x86)", StringComparison.OrdinalIgnoreCase))
+                    found64Bit.Add(exe);
             }
         }
 
-        if (found.Count > 0)
+        if (found64Bit.Count > 0)
         {
-            string? matchingMajor = found.FirstOrDefault(p =>
+            string? exactMajor = found64Bit.FirstOrDefault(p =>
                 p.Contains($"-{preferredMajor}", StringComparison.OrdinalIgnoreCase) ||
                 p.Contains($"jdk-{preferredMajor}", StringComparison.OrdinalIgnoreCase) ||
                 p.Contains($"jre{preferredMajor}", StringComparison.OrdinalIgnoreCase) ||
                 p.Contains($"java-{preferredMajor}", StringComparison.OrdinalIgnoreCase) ||
                 p.Contains($"\\{preferredMajor}\\", StringComparison.OrdinalIgnoreCase));
 
-            return matchingMajor ?? found[0];
+            return exactMajor ?? found64Bit[0];
         }
 
-        string? pathEnv = Environment.GetEnvironmentVariable("PATH");
-        if (!string.IsNullOrWhiteSpace(pathEnv))
-        {
-            foreach (string dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-            {
-                try
-                {
-                    string candidate = Path.Combine(dir.Trim().Trim('"'), "javaw.exe");
-                    if (File.Exists(candidate))
-                        return candidate;
-                }
-                catch
-                {
-                    // Ignorujemy nieprawidłowe wpisy w PATH
-                }
-            }
-        }
-
-        return "javaw.exe";
+        string fallback64 = Path.Combine(programFiles64, "Java", "bin", "javaw.exe");
+        return File.Exists(fallback64) ? fallback64 : "javaw.exe";
     }
 
     private static int GuessPreferredJavaMajor(string? gameVersion)
