@@ -17,7 +17,7 @@ Lekki, open-source'owy launcher do gry **Minecraft** napisany w C# (.NET 8) z in
 2. Pobierz najnowszy plik **`StoneLauncher.exe`**.
 3. Uruchom pobrany plik (nie wymaga instalatora).
 
-### Linux
+### Linux JESZCZE NIE DZIAŁA
 1. Przejdź do zakładki [**Releases**](https://github.com) (lub pobierz paczkę z artefaktów builda pod `linux-x64`).
 2. Rozpakuj archiwum (jeśli jest spakowane) i nadaj uprawnienia uruchamiania w terminalu:
    ```bash
